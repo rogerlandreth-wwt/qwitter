@@ -15,6 +15,14 @@
           />
         </q-toolbar-title>
 
+        <q-btn
+          dense
+          flat
+          round
+          :icon="$q.dark.isActive ? 'light_mode' : 'dark_mode'"
+          @click="toggleDarkMode"
+          title="Toggle dark mode"
+        />
       </q-toolbar>
     </q-header>
 
@@ -129,6 +137,13 @@ export default {
     return {
       left: false,
       right: false
+    }
+  },
+  methods: {
+    toggleDarkMode () {
+      this.$q.dark.toggle()
+      const isDark = this.$q.dark.isActive
+      localStorage.setItem('qwitter-theme', isDark ? 'dark' : 'light')
     }
   }
 }

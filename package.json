@@ -6,7 +6,9 @@
   "author": "Danny Connell",
   "private": true,
   "scripts": {
-    "test": "echo \"No test specified\" && exit 0"
+    "test": "jest",
+    "test:watch": "jest --watch",
+    "test:coverage": "jest --coverage"
   },
   "dependencies": {
     "@quasar/extras": "^1.0.0",

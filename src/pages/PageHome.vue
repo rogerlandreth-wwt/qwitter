@@ -131,47 +131,135 @@ export default {
   },
   methods: {
     addNewQweet() {
+      // Validate content
+      if (!this.newQweetContent || !this.newQweetContent.trim()) {
+        this.$q.notify({
+          type: 'warning',
+          message: 'Please enter some content for your Qweet',
+          position: 'top'
+        })
+        return
+      }
+
+      const trimmedContent = this.newQweetContent.trim()
+      
+      // Validate length
+      if (trimmedContent.length > 280) {
+        this.$q.notify({
+          type: 'warning',
+          message: 'Qweet must be 280 characters or less',
+          position: 'top'
+        })
+        return
+      }
+
       let newQweet = {
-        content: this.newQweetContent,
+        content: trimmedContent,
         date: Date.now(),
         liked: false
       }
+      
       db.collection('qweets').add(newQweet).then((docRef) => {
         console.log('Document written with ID: ', docRef.id)
         // Prepend the new qweet to the list immediately
         newQweet.id = docRef.id
         this.qweets.unshift(newQweet)
-      }).catch(function(error) {
+        this.$q.notify({
+          type: 'positive',
+          message: 'Qweet posted successfully!',
+          position: 'top',
+          timeout: 1500
+        })
+      }).catch((error) => {
         console.error('Error adding document: ', error)
+        this.$q.notify({
+          type: 'negative',
+          message: 'Failed to post Qweet. Please try again.',
+          position: 'top'
+        })
       })
+      
       this.newQweetContent = ''
     },
     deleteQweet(qweet) {
-      db.collection('qweets').doc(qweet.id).delete().then(() => {
-        console.log('Document successfully deleted!')
-        // Remove from local array
-        let index = this.qweets.findIndex(q => q.id === qweet.id)
-        if (index !== -1) {
-          this.qweets.splice(index, 1)
-        }
-      }).catch(function(error) {
-        console.error('Error removing document: ', error)
+      // Validate qweet object
+      if (!qweet || !qweet.id) {
+        console.error('Invalid qweet object for deletion')
+        this.$q.notify({
+          type: 'negative',
+          message: 'Cannot delete: Invalid qweet',
+          position: 'top'
+        })
+        return
+      }
+
+      // Show confirmation dialog
+      this.$q.dialog({
+        title: 'Confirm Delete',
+        message: 'Are you sure you want to delete this Qweet?',
+        cancel: true,
+        persistent: true
+      }).onOk(() => {
+        db.collection('qweets').doc(qweet.id).delete().then(() => {
+          console.log('Document successfully deleted!')
+          // Remove from local array
+          let index = this.qweets.findIndex(q => q.id === qweet.id)
+          if (index !== -1) {
+            this.qweets.splice(index, 1)
+          }
+          this.$q.notify({
+            type: 'positive',
+            message: 'Qweet deleted successfully',
+            position: 'top',
+            timeout: 1500
+          })
+        }).catch((error) => {
+          console.error('Error removing document: ', error)
+          this.$q.notify({
+            type: 'negative',
+            message: 'Failed to delete Qweet. Please try again.',
+            position: 'top'
+          })
+        })
       })
     },
     toggleLiked(qweet) {
+      // Validate qweet object
+      if (!qweet || !qweet.id) {
+        console.error('Invalid qweet object for like toggle')
+        this.$q.notify({
+          type: 'negative',
+          message: 'Cannot like: Invalid qweet',
+          position: 'top'
+        })
+        return
+      }
+
+      // Optimistically update UI
+      let index = this.qweets.findIndex(q => q.id === qweet.id)
+      if (index === -1) {
+        console.error('Qweet not found in local array')
+        return
+      }
+      
+      const previousLikedState = this.qweets[index].liked
+      this.qweets[index].liked = !previousLikedState
+
       db.collection('qweets').doc(qweet.id).update({
-        liked: !qweet.liked
+        liked: !previousLikedState
       })
       .then(() => {
         console.log('Document successfully updated!')
-        // Update local array
-        let index = this.qweets.findIndex(q => q.id === qweet.id)
-        if (index !== -1) {
-          this.qweets[index].liked = !this.qweets[index].liked
-        }
       })
-      .catch(function(error) {
+      .catch((error) => {
         console.error('Error updating document: ', error)
+        // Revert optimistic update on error
+        this.qweets[index].liked = previousLikedState
+        this.$q.notify({
+          type: 'negative',
+          message: 'Failed to update like status. Please try again.',
+          position: 'top'
+        })
       })
     },
     loadInitialQweets() {
@@ -189,7 +277,12 @@ export default {
           snapshot.forEach((doc) => {
             let qweet = doc.data()
             qweet.id = doc.id
-            this.qweets.push(qweet)
+            // Validate qweet data
+            if (qweet.content && qweet.date !== undefined) {
+              this.qweets.push(qweet)
+            } else {
+              console.warn('Invalid qweet data:', qweet)
+            }
           })
           
           // Store the last visible document for pagination
@@ -205,10 +298,22 @@ export default {
         })
         .catch((error) => {
           console.error('Error loading qweets: ', error)
+          this.$q.notify({
+            type: 'negative',
+            message: 'Failed to load Qweets. Please refresh the page.',
+            position: 'top'
+          })
         })
     },
     loadMoreQweets(index, done) {
       if (!this.hasMoreQweets) {
+        done()
+        return
+      }
+
+      // Validate pagination state
+      if (!this.lastVisibleQweet) {
+        console.error('No last visible qweet for pagination')
         done()
         return
       }
@@ -229,7 +334,14 @@ export default {
           snapshot.forEach((doc) => {
             let qweet = doc.data()
             qweet.id = doc.id
-            this.qweets.push(qweet)
+            // Validate qweet data and avoid duplicates
+            if (qweet.content && qweet.date !== undefined) {
+              if (!this.qweets.find(q => q.id === qweet.id)) {
+                this.qweets.push(qweet)
+              }
+            } else {
+              console.warn('Invalid qweet data:', qweet)
+            }
           })
           
           // Update the last visible document
@@ -244,6 +356,12 @@ export default {
         })
         .catch((error) => {
           console.error('Error loading more qweets: ', error)
+          this.$q.notify({
+            type: 'negative',
+            message: 'Failed to load more Qweets',
+            position: 'top',
+            timeout: 2000
+          })
           done()
         })
     },
@@ -252,21 +370,37 @@ export default {
       // This ensures real-time updates for new qweets without reloading everything
       const latestQweetDate = this.qweets.length > 0 ? this.qweets[0].date : Date.now()
       
-      this.unsubscribeSnapshot = db.collection('qweets')
-        .where('date', '>', latestQweetDate)
-        .onSnapshot((snapshot) => {
-          snapshot.docChanges().forEach((change) => {
-            if (change.type === 'added') {
-              let qweet = change.doc.data()
-              qweet.id = change.doc.id
-              // Only add if not already in the list (avoid duplicates)
-              if (!this.qweets.find(q => q.id === qweet.id)) {
-                console.log('New qweet: ', qweet)
-                this.qweets.unshift(qweet)
+      try {
+        this.unsubscribeSnapshot = db.collection('qweets')
+          .where('date', '>', latestQweetDate)
+          .onSnapshot((snapshot) => {
+            snapshot.docChanges().forEach((change) => {
+              if (change.type === 'added') {
+                let qweet = change.doc.data()
+                qweet.id = change.doc.id
+                // Validate qweet data and avoid duplicates
+                if (qweet.content && qweet.date !== undefined) {
+                  if (!this.qweets.find(q => q.id === qweet.id)) {
+                    console.log('New qweet: ', qweet)
+                    this.qweets.unshift(qweet)
+                  }
+                } else {
+                  console.warn('Invalid qweet data from listener:', qweet)
+                }
               }
-            }
+            })
+          }, (error) => {
+            console.error('Error in snapshot listener: ', error)
+            this.$q.notify({
+              type: 'warning',
+              message: 'Real-time updates temporarily unavailable',
+              position: 'top',
+              timeout: 3000
+            })
           })
-        })
+      } catch (error) {
+        console.error('Error setting up snapshot listener: ', error)
+      }
     }
   },
   filters: {

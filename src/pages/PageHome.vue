@@ -101,6 +101,14 @@
           </q-item>
         </transition-group>
       </q-list>
+
+      <q-infinite-scroll @load="loadMoreQweets" :offset="250">
+        <template v-slot:loading>
+          <div class="row justify-center q-my-md">
+            <q-spinner-dots color="primary" size="40px" />
+          </div>
+        </template>
+      </q-infinite-scroll>
     </q-scroll-area>
   </q-page>
 </template>
@@ -114,20 +122,11 @@ export default {
   data() {
     return {
       newQweetContent: '',
-      qweets: [
-        // {
-        //   id: 'ID1',
-        //   content: 'Be your own hero, its cheaper than a movie ticket.',
-        //   date: 1611653238221,
-        //   liked: false
-        // },
-        // {
-        //   id: 'ID2',
-        //   content: 'Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed feugiat justo id viverra consequat. Integer feugiat lorem faucibus est ornare scelerisque. Donec tempus, nunc vitae semper sagittis, odio magna semper ipsum, et laoreet sapien mauris vitae arcu.',
-        //   date: 1611653252444,
-        //   liked: true
-        // },
-      ]
+      qweets: [],
+      pageSize: 10,
+      lastVisibleQweet: null,
+      hasMoreQweets: true,
+      unsubscribeSnapshot: null
     }
   },
   methods: {
@@ -137,32 +136,137 @@ export default {
         date: Date.now(),
         liked: false
       }
-      // this.qweets.unshift(newQweet)
-      db.collection('qweets').add(newQweet).then(function(docRef) {
+      db.collection('qweets').add(newQweet).then((docRef) => {
         console.log('Document written with ID: ', docRef.id)
+        // Prepend the new qweet to the list immediately
+        newQweet.id = docRef.id
+        this.qweets.unshift(newQweet)
       }).catch(function(error) {
         console.error('Error adding document: ', error)
       })
       this.newQweetContent = ''
     },
     deleteQweet(qweet) {
-      db.collection('qweets').doc(qweet.id).delete().then(function() {
-        console.log('Document successfully deleted!');
+      db.collection('qweets').doc(qweet.id).delete().then(() => {
+        console.log('Document successfully deleted!')
+        // Remove from local array
+        let index = this.qweets.findIndex(q => q.id === qweet.id)
+        if (index !== -1) {
+          this.qweets.splice(index, 1)
+        }
       }).catch(function(error) {
-        console.error('Error removing document: ', error);
+        console.error('Error removing document: ', error)
       })
     },
     toggleLiked(qweet) {
       db.collection('qweets').doc(qweet.id).update({
         liked: !qweet.liked
       })
-      .then(function() {
+      .then(() => {
         console.log('Document successfully updated!')
+        // Update local array
+        let index = this.qweets.findIndex(q => q.id === qweet.id)
+        if (index !== -1) {
+          this.qweets[index].liked = !this.qweets[index].liked
+        }
       })
       .catch(function(error) {
-        // The document probably doesn't exist.
         console.error('Error updating document: ', error)
       })
+    },
+    loadInitialQweets() {
+      // Load the first page of qweets
+      db.collection('qweets')
+        .orderBy('date', 'desc')
+        .limit(this.pageSize)
+        .get()
+        .then((snapshot) => {
+          if (snapshot.empty) {
+            this.hasMoreQweets = false
+            return
+          }
+          
+          snapshot.forEach((doc) => {
+            let qweet = doc.data()
+            qweet.id = doc.id
+            this.qweets.push(qweet)
+          })
+          
+          // Store the last visible document for pagination
+          this.lastVisibleQweet = snapshot.docs[snapshot.docs.length - 1]
+          
+          // Check if there are more qweets
+          if (snapshot.docs.length < this.pageSize) {
+            this.hasMoreQweets = false
+          }
+          
+          // Set up real-time listener for new qweets only
+          this.setupNewQweetsListener()
+        })
+        .catch((error) => {
+          console.error('Error loading qweets: ', error)
+        })
+    },
+    loadMoreQweets(index, done) {
+      if (!this.hasMoreQweets) {
+        done()
+        return
+      }
+      
+      // Load the next page of qweets
+      db.collection('qweets')
+        .orderBy('date', 'desc')
+        .startAfter(this.lastVisibleQweet)
+        .limit(this.pageSize)
+        .get()
+        .then((snapshot) => {
+          if (snapshot.empty) {
+            this.hasMoreQweets = false
+            done()
+            return
+          }
+          
+          snapshot.forEach((doc) => {
+            let qweet = doc.data()
+            qweet.id = doc.id
+            this.qweets.push(qweet)
+          })
+          
+          // Update the last visible document
+          this.lastVisibleQweet = snapshot.docs[snapshot.docs.length - 1]
+          
+          // Check if there are more qweets
+          if (snapshot.docs.length < this.pageSize) {
+            this.hasMoreQweets = false
+          }
+          
+          done()
+        })
+        .catch((error) => {
+          console.error('Error loading more qweets: ', error)
+          done()
+        })
+    },
+    setupNewQweetsListener() {
+      // Listen only for new qweets added after the initial load
+      // This ensures real-time updates for new qweets without reloading everything
+      const latestQweetDate = this.qweets.length > 0 ? this.qweets[0].date : Date.now()
+      
+      this.unsubscribeSnapshot = db.collection('qweets')
+        .where('date', '>', latestQweetDate)
+        .onSnapshot((snapshot) => {
+          snapshot.docChanges().forEach((change) => {
+            if (change.type === 'added') {
+              let qweet = change.doc.data()
+              qweet.id = change.doc.id
+              // Only add if not already in the list (avoid duplicates)
+              if (!this.qweets.find(q => q.id === qweet.id)) {
+                console.log('New qweet: ', qweet)
+                this.qweets.unshift(qweet)
+              }
+            }
+          })
+        })
     }
   },
   filters: {
@@ -171,26 +275,13 @@ export default {
     }
   },
   mounted() {
-    db.collection('qweets').orderBy('date').onSnapshot(snapshot => {
-      snapshot.docChanges().forEach(change => {
-        let qweetChange = change.doc.data()
-        qweetChange.id = change.doc.id
-        if (change.type === 'added') {
-          console.log('New qweet: ', qweetChange)
-          this.qweets.unshift(qweetChange)
-        }
-        if (change.type === 'modified') {
-          console.log('Modified qweet: ', qweetChange)
-          let index = this.qweets.findIndex(qweet => qweet.id === qweetChange.id)
-          Object.assign(this.qweets[index], qweetChange)
-        }
-        if (change.type === 'removed') {
-          console.log('Removed qweet: ', qweetChange)
-          let index = this.qweets.findIndex(qweet => qweet.id === qweetChange.id)
-          this.qweets.splice(index, 1)
-        }
-      })
-    })
+    this.loadInitialQweets()
+  },
+  beforeDestroy() {
+    // Clean up the snapshot listener when component is destroyed
+    if (this.unsubscribeSnapshot) {
+      this.unsubscribeSnapshot()
+    }
   }
 }
 </script>

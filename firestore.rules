@@ -1,0 +1,52 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Qweets collection rules
+    match /qweets/{qweetId} {
+      // Allow anyone to read qweets (public feed)
+      allow read: if true;
+      
+      // Allow anyone to create qweets with valid data
+      // In a real app, you would require authentication
+      allow create: if isValidQweet(request.resource.data);
+      
+      // Allow anyone to update qweets (for like/unlike functionality)
+      // In a real app, you would restrict this to the qweet owner or limit to specific fields
+      allow update: if isValidQweetUpdate(request.resource.data);
+      
+      // Allow anyone to delete qweets
+      // In a real app, you would restrict this to the qweet owner or authenticated users
+      allow delete: if true;
+    }
+    
+    // Helper function to validate qweet data on creation
+    function isValidQweet(qweet) {
+      return qweet.keys().hasAll(['content', 'date', 'liked'])
+        && qweet.keys().hasOnly(['content', 'date', 'liked'])
+        && qweet.content is string
+        && qweet.content.size() > 0
+        && qweet.content.size() <= 280
+        && qweet.date is number
+        && qweet.date > 0
+        && qweet.liked is bool;
+    }
+    
+    // Helper function to validate qweet updates
+    function isValidQweetUpdate(qweet) {
+      return qweet.keys().hasAll(['content', 'date', 'liked'])
+        && qweet.keys().hasOnly(['content', 'date', 'liked'])
+        && qweet.content is string
+        && qweet.content.size() > 0
+        && qweet.content.size() <= 280
+        && qweet.date is number
+        && qweet.date > 0
+        && qweet.liked is bool;
+    }
+    
+    // Deny access to all other collections by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
